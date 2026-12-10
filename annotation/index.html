@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Разметка ключевых фрагментов</title>
+<style>
+  :root { color-scheme: light; font-family: system-ui, sans-serif; color: #172539; background: #edf2f7; }
+  body { max-width: 760px; margin: 0 auto; padding: 28px 20px; }
+  h1 { margin: 0 0 12px; font-size: clamp(24px, 5vw, 36px); }
+  p { line-height: 1.55; }
+  main { border: 1px solid #d5deea; background: white; padding: 20px; border-radius: 12px; }
+  select, button, input { font: inherit; }
+  select, button { color: #172539; background: white; border: 1px solid #8796ad; border-radius: 6px; padding: 8px 12px; }
+  select { width: 100%; margin-top: 6px; }
+  button { cursor: pointer; }
+  button.primary { color: white; background: #224b83; border-color: #224b83; }
+  button:disabled { opacity: .48; cursor: default; }
+  video { background: #131d2b; width: 100%; aspect-ratio: 16/9; display: block; margin-top: 12px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; }
+  .controls output { font-variant-numeric: tabular-nums; min-width: 58px; }
+  ul { padding-left: 22px; }
+  li { margin-bottom: 5px; }
+  li button { margin-left: 5px; padding: 4px 8px; }
+  #source { font-size: .85rem; }
+  #status { min-height: 1.5em; margin: 0; }
+  #status.error { color: #a32121; }
+  footer { margin-top: 14px; }
+</style>
+<body>
+<h1>Разметка ключевых фрагментов</h1>
+<p>Посмотри каждый отрывок и выдели 2–4 самых содержательных эпизода, если они есть. Выбирай законченное объяснение, вывод, показанный пример или ответ. Хороший фрагмент понятен без длинного вступления и длится примерно 15–45 секунд. Избегай пересечений.</p>
+<main>
+  <label for="clip">Отрывок</label>
+  <select id="clip"></select>
+  <video id="video" controls preload="metadata" playsinline></video>
+  <div class="controls">
+    <button id="start" type="button">Начало</button><output id="startTime">—</output>
+    <button id="end" type="button">Конец</button><output id="endTime">—</output>
+    <button id="add" type="button">Добавить фрагмент</button>
+  </div>
+  <p id="status" role="status"></p>
+  <ul id="intervals" aria-label="Добавленные фрагменты"></ul>
+  <div class="controls">
+    <label><input id="done" type="checkbox"> Разметка отрывка завершена</label>
+  </div>
+  <p id="source"></p>
+</main>
+<footer class="controls">
+  <button id="save" class="primary" type="button">Скачать разметку</button>
+  <span id="progress"></span>
+</footer>
+<script src="corpus.js"></script>
+<script>
+  const byId = id => document.getElementById(id);
+  const clip = byId('clip');
+  const video = byId('video');
+  const done = byId('done');
+  const key = 'coursework-video-labels-v1';
+  const empty = () => ({intervals: [], done: false});
+  let annotations;
+  try { annotations = JSON.parse(localStorage.getItem(key)) || {}; }
+  catch { annotations = {}; }
+  const format = seconds => {
+    const whole = Math.floor(seconds);
+    return String(Math.floor(whole / 60)).padStart(2, '0') + ':' + String(whole % 60).padStart(2, '0');
+  };
+  let start = null;
+  let end = null;
+  const entry = () => annotations[clip.value] ??= empty();
+  const currentTime = () => Math.min(Math.floor(video.currentTime), Math.round(video.duration));
+  function status(message, error = false) {
+    byId('status').textContent = message;
+    byId('status').classList.toggle('error', error);
+  }
+  function persist() {
+    try { localStorage.setItem(key, JSON.stringify(annotations)); }
+    catch { status('Скачай разметку до закрытия страницы. Браузер ограничил автосохранение.', true); }
+  }
+  function update() {
+    const list = byId('intervals');
+    list.replaceChildren();
+    for (const [index, [from, to]] of entry().intervals.entries()) {
+      const row = document.createElement('li');
+      row.textContent = format(from) + ' – ' + format(to) + ' (' + (to - from) + ' с) ';
+      const seek = document.createElement('button');
+      seek.textContent = 'К началу';
+      seek.onclick = () => { video.currentTime = from; };
+      const remove = document.createElement('button');
+      remove.textContent = 'Удалить';
+      remove.onclick = () => {
+        entry().intervals.splice(index, 1);
+        entry().done = false;
+        status('Фрагмент удалён.');
+        persist();
+        update();
+      };
+      row.append(seek, remove);
+      list.append(row);
+    }
+    const count = corpus.filter(item => annotations[item.id]?.done).length;
+    byId('progress').textContent = 'Завершено ' + count + ' из ' + corpus.length;
+    done.checked = entry().done;
+    byId('startTime').textContent = start === null ? '—' : format(start);
+    byId('endTime').textContent = end === null ? '—' : format(end);
+    byId('start').disabled = byId('end').disabled = !Number.isFinite(video.duration);
+    byId('add').disabled = start === null || end === null;
+  }
+  function loadClip() {
+    const item = corpus.find(row => row.id === clip.value);
+    start = end = null;
+    video.src = 'video/' + item.id + '.mp4';
+    const link = document.createElement('a');
+    link.href = item.source;
+    link.textContent = item.author + ' · оригинал';
+    const license = document.createElement('a');
+    license.href = item.licenseUrl;
+    license.textContent = item.license;
+    byId('source').replaceChildren(link, ' · ', license, ' · Вырезано ' + format(item.offset) + '–' + format(item.offset + item.duration) + ', уменьшено разрешение');
+    status('');
+    update();
+  }
+  for (const item of corpus) {
+    clip.add(new Option(item.title, item.id));
+  }
+  clip.onchange = loadClip;
+  video.onloadedmetadata = update;
+  video.onerror = () => status('Не удалось открыть видео. Проверь, что папка video находится рядом с этим файлом.', true);
+  byId('start').onclick = () => { start = currentTime(); end = null; update(); };
+  byId('end').onclick = () => { end = currentTime(); update(); };
+  byId('add').onclick = () => {
+    if (end <= start) return status('Конец должен быть позже начала.', true);
+    if (entry().intervals.some(([from, to]) => Math.max(from, start) < Math.min(to, end))) {
+      return status('Этот фрагмент пересекается с добавленным. Уточни его границы.', true);
+    }
+    const duration = end - start;
+    entry().intervals.push([start, end]);
+    entry().intervals.sort((left, right) => left[0] - right[0]);
+    entry().done = false;
+    start = end = null;
+    status(duration < 15 || duration > 45
+      ? 'Фрагмент сохранён. Проверь границы: ориентир по длительности 15–45 секунд.'
+      : 'Фрагмент добавлен.');
+    persist();
+    update();
+  };
+  done.onchange = () => {
+    if (done.checked && entry().intervals.length === 0 &&
+        !confirm('Сохранить отрывок без ключевых фрагментов?')) {
+      done.checked = false;
+      return;
+    }
+    entry().done = done.checked;
+    persist();
+    update();
+  };
+  byId('save').onclick = () => {
+    const result = corpus.map(item => ({
+      video_id: item.id,
+      reviewed: annotations[item.id]?.done ?? false,
+      intervals: (annotations[item.id]?.intervals ?? []).map(([start_s, end_s]) => ({start_s, end_s}))
+    }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2) + '\n'], {type: 'application/json'}));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'razmetka.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  loadClip();
+</script>
+</body>
+</html>
